@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#080d19">
+  <title>Nova Planner</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="../index.html" aria-label="Back to Nova home">
+        <span class="brand-mark">N</span>
+        <span><strong>NOVA</strong><small>PLANNER</small></span>
+      </a>
+
+      <div class="side-label">WORKSPACE</div>
+      <nav class="side-nav" aria-label="Planner navigation">
+        <button class="nav-link active" data-view="overview"><span>◈</span> Overview</button>
+        <button class="nav-link" data-view="calendar"><span>▦</span> Calendar</button>
+        <button class="nav-link" data-view="tasks"><span>✓</span> Tasks <span class="nav-count" id="navTaskCount">0</span></button>
+        <button class="nav-link" data-view="schedule"><span>◷</span> Schedule setup</button>
+      </nav>
+
+      <div class="side-label">QUICK ACCESS</div>
+      <a class="side-home" href="../index.html"><span>⌂</span> Nova home</a>
+
+      <div class="sidebar-bottom">
+        <div class="sync-indicator"><span class="status-dot"></span><span>Local preview</span></div>
+        <p>Cloud sync will be connected in a later stage.</p>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <button class="mobile-menu" id="mobileMenu" aria-label="Open navigation">☰</button>
+        <div class="breadcrumb">NOVA <span>/</span> <strong>PLANNER</strong></div>
+        <div class="topbar-right">
+          <span class="today-label" id="todayLabel"></span>
+          <button class="primary-button compact" id="topAddTask">＋ Add task</button>
+        </div>
+      </header>
+
+      <section class="view-panel active" id="overviewView">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">YOUR PERSONAL COMMAND CENTRE</p>
+            <h1>Overview<span class="accent">.</span></h1>
+            <p class="subheading">See what matters, plan ahead, and make time count.</p>
+          </div>
+          <div class="heading-orb" aria-hidden="true"></div>
+        </div>
+
+        <div class="stat-grid">
+          <article class="stat-card"><div class="stat-top"><span>OPEN TASKS</span><span class="stat-icon blue">▤</span></div><strong id="openTaskStat">0</strong><small>Still to be completed</small></article>
+          <article class="stat-card"><div class="stat-top"><span>UPCOMING DEADLINES</span><span class="stat-icon purple">◷</span></div><strong id="deadlineStat">0</strong><small>Within the next 7 days</small></article>
+          <article class="stat-card"><div class="stat-top"><span>PLANNED HOURS</span><span class="stat-icon cyan">⌁</span></div><strong id="plannedHoursStat">0h</strong><small>From your scheduled sessions</small></article>
+        </div>
+
+        <div class="content-grid">
+          <section class="panel calendar-preview">
+            <div class="panel-heading">
+              <div><p class="eyebrow">AT A GLANCE</p><h2 id="overviewMonth">This month</h2></div>
+              <button class="text-button" data-go="calendar">Open calendar ↗</button>
+            </div>
+            <div class="mini-calendar" id="miniCalendar"></div>
+          </section>
+
+          <section class="panel ai-panel">
+            <div class="panel-heading">
+              <div class="ai-title"><span class="ai-spark">✧</span><div><p class="eyebrow">PLANNING ASSISTANT</p><h2>Nova AI</h2></div></div>
+              <span class="prototype-tag">PREVIEW</span>
+            </div>
+            <p class="ai-intro">Tell Nova what you need to get done. Natural-language AI will be connected in a later stage; for now, add tasks using the form below.</p>
+            <form id="quickTaskForm" class="quick-entry">
+              <label class="sr-only" for="quickTaskInput">Describe a task</label>
+              <textarea id="quickTaskInput" rows="3" placeholder="Example: Finish my English essay by December 10. It will take about 5 hours."></textarea>
+              <div class="quick-entry-bottom"><span>Saved on this device for now</span><button class="primary-button" type="submit">Add to tasks ↗</button></div>
+            </form>
+            <div class="ai-note"><span>✦</span> AI scheduling and proposed plans will arrive after the database and AI connection are added.</div>
+          </section>
+        </div>
+
+        <section class="panel upcoming-panel">
+          <div class="panel-heading"><div><p class="eyebrow">STAY AHEAD</p><h2>Upcoming tasks</h2></div><button class="text-button" data-go="tasks">View all ↗</button></div>
+          <div id="upcomingTasks" class="task-list compact-list"></div>
+        </section>
+      </section>
+
+      <section class="view-panel" id="calendarView">
+        <div class="page-heading page-heading-row">
+          <div><p class="eyebrow">YOUR TIME, VISUALIZED</p><h1>Calendar<span class="accent">.</span></h1><p class="subheading">A clear view of deadlines, events, and planned work.</p></div>
+          <button class="primary-button" id="calendarAddTask">＋ Add task</button>
+        </div>
+        <section class="panel full-calendar-panel">
+          <div class="calendar-toolbar">
+            <div class="month-controls"><button class="icon-button" id="prevMonth" aria-label="Previous month">‹</button><h2 id="calendarTitle"></h2><button class="icon-button" id="nextMonth" aria-label="Next month">›</button><button class="today-button" id="goToday">Today</button></div>
+            <div class="view-switch" role="group" aria-label="Calendar view"><button class="active" data-calendar-view="month">Month</button><button data-calendar-view="week">Week</button><button data-calendar-view="day">Day</button></div>
+          </div>
+          <div id="calendarGrid" class="calendar-grid"></div>
+          <div class="calendar-legend"><span><i class="legend-dot deadline"></i> Deadline</span><span><i class="legend-dot event"></i> Event</span><span><i class="legend-dot session"></i> Planned session</span></div>
+        </section>
+      </section>
+
+      <section class="view-panel" id="tasksView">
+        <div class="page-heading page-heading-row"><div><p class="eyebrow">EVERYTHING IN ONE PLACE</p><h1>Tasks<span class="accent">.</span></h1><p class="subheading">Capture what needs doing. Scheduling comes next.</p></div><button class="primary-button" id="tasksAddTask">＋ Add task</button></div>
+        <section class="panel">
+          <div class="task-filters"><button class="filter-button active" data-filter="all">All tasks</button><button class="filter-button" data-filter="open">To do</button><button class="filter-button" data-filter="done">Completed</button></div>
+          <div id="allTasks" class="task-list"></div>
+          <div id="emptyTasks" class="empty-state hidden"><span>✧</span><h3>Your task list is clear.</h3><p>Add an assignment, reminder, or project to get started.</p></div>
+        </section>
+      </section>
+
+      <section class="view-panel" id="scheduleView">
+        <div class="page-heading"><p class="eyebrow">BUILD YOUR AVAILABILITY</p><h1>Schedule setup<span class="accent">.</span></h1><p class="subheading">Add recurring commitments so Nova can plan around your real week.</p></div>
+        <div class="content-grid schedule-grid">
+          <section class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">REPEATING COMMITMENTS</p><h2>Weekly schedule</h2></div></div>
+            <form id="recurringForm" class="stack-form">
+              <label>Activity name<input id="recurringName" type="text" placeholder="e.g. School, violin, work" required maxlength="100"></label>
+              <div class="form-row">
+                <label>Day<select id="recurringDay"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label>
+                <label>Start<input id="recurringStart" type="time" value="09:00" required></label>
+                <label>End<input id="recurringEnd" type="time" value="10:00" required></label>
+              </div>
+              <button class="primary-button" type="submit">＋ Add commitment</button>
+            </form>
+            <div id="recurringList" class="recurring-list"></div>
+          </section>
+          <section class="panel guidance-panel">
+            <p class="eyebrow">HOW THIS WILL WORK</p><h2>Give Nova the shape of your week.</h2>
+            <p>Recurring commitments are fixed time blocks. Later, the scheduling engine will use them as unavailable time when proposing study sessions and other tasks.</p>
+            <div class="guidance-item"><span>01</span><div><strong>Enter fixed commitments</strong><small>School, work, lessons, activities and travel.</small></div></div>
+            <div class="guidance-item"><span>02</span><div><strong>Set your preferences</strong><small>Preferred study times, breaks and daily workload limits will be added next.</small></div></div>
+            <div class="guidance-item"><span>03</span><div><strong>Review Nova's proposal</strong><small>Nothing will be added to your planned calendar without your approval.</small></div></div>
+          </section>
+        </div>
+      </section>
+
+      <footer class="app-footer"><span> NOVA PLANNER <i>•</i> FOUNDATION BUILD</span><span>Local preview · Supabase not connected</span></footer>
+    </main>
+  </div>
+
+  <dialog id="taskDialog" class="task-dialog">
+    <form id="taskForm" method="dialog">
+      <div class="dialog-heading"><div><p class="eyebrow">CAPTURE A TASK</p><h2>What needs to get done?</h2></div><button type="button" class="icon-button" id="closeDialog" aria-label="Close">×</button></div>
+      <label>Task name<input id="taskTitle" type="text" maxlength="160" placeholder="e.g. English essay" required></label>
+      <label>Notes <span class="optional">(optional)</span><textarea id="taskNotes" rows="2" placeholder="What do you need to do?"></textarea></label>
+      <div class="form-row">
+        <label>Due date<input id="taskDue" type="date"></label>
+        <label>Estimated hours<input id="taskHours" type="number" min="0.25" max="100" step="0.25" placeholder="e.g. 5"></label>
+      </div>
+      <div class="form-row">
+        <label>Priority<select id="taskPriority"><option value="medium">Medium</option><option value="high">High</option><option value="low">Low</option></select></label>
+        <label>Category<select id="taskCategory"><option>School</option><option>Personal</option><option>Work</option><option>Project</option><option>Other</option></select></label>
+      </div>
+      <div class="dialog-actions"><button type="button" class="secondary-button" id="cancelDialog">Cancel</button><button type="submit" class="primary-button">Save task</button></div>
+      <p class="form-feedback" id="formFeedback" role="status"></p>
+    </form>
+  </dialog>
+  <script src="script.js"></script>
+</body>
+</html>
