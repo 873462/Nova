@@ -1,275 +1,54 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-
-<meta charset="UTF-8">
-
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-<title>Nova</title>
-
-<link rel="stylesheet" href="style.css">
-
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0b1320">
+  <title>Nova</title>
+  <link rel="stylesheet" href="style.css">
 </head>
-
-
 <body>
-
-
-<header>
-
-<h1>NOVA</h1>
-
-<p>Home Organization System</p>
-
-
-<div class="datetime">
-
-<div>
-🕘
-<span id="clock"></span>
-</div>
-
-
-<div>
-📅
-<span id="date"></span>
-</div>
-
-
-</div>
-
-
-</header>
-
-
-
-
-
-<section class="search">
-
-
-<h2>🔍 Search Nova</h2>
-
-
-<input 
-id="searchInput"
-placeholder="Search everything in Nova..."
->
-
-
-<button onclick="searchNova()">
-Search
-</button>
-
-
-
-<div id="searchResults"></div>
-
-
-</section>
-
-
-
-
-
-
-
-<section>
-
-
-<h2>📦 Modules</h2>
-
-
-
-<div class="modules">
-
-
-
-<a class="card" href="NovaII/index.html">
-
-<h1>🛏</h1>
-
-<h3>Room</h3>
-
-<p>Inventory & Tasks</p>
-
-</a>
-
-
-
-
-<a class="card" href="NovaK/index.html">
-
-<h1>🍳</h1>
-
-<h3>Kitchen</h3>
-
-<p>Inventory & Shopping</p>
-
-</a>
-
-
-
-
-
-<a class="card" href="NovaG/index.html">
-
-<h1>🚗</h1>
-
-<h3>Garage</h3>
-
-<p>Tools & Storage</p>
-
-</a>
-
-
-
-
-
-<a class="card" href="NovaS/index.html">
-
-<h1>🛠</h1>
-
-<h3>Shed</h3>
-
-<p>Projects & Storage</p>
-
-</a>
-
-
-
-
-
-<a class="card" href="NovaB/index.html">
-
-<h1>📦</h1>
-
-<h3>Basement</h3>
-
-<p>Storage</p>
-
-</a>
-
-
-
-
-
-<a class="card" href="NovaO/index.html">
-
-<h1>🏢</h1>
-
-<h3>Office</h3>
-
-<p>Documents & Work</p>
-
-</a>
-
-
-
-</div>
-
-
-</section>
-
-
-
-
-
-
-
-
-<section>
-
-
-<h2>⚡ Quick Access</h2>
-
-
-<div class="quick">
-
-
-<a href="NovaNotes/index.html">
-📝 Notes
-</a>
-
-
-<a href="NovaShopping/index.html">
-🛒 Shopping List
-</a>
-
-  
-<a href="tasks/index.html">
-✅ Tasks
-</a>
-  
-
-<button onclick="addTask()">
-➕ Add Task
-</button>
-
-
-</div>
-
-
-</section>
-
-
-
-
-
-
-
-
-<section class="dashboard">
-
-
-<div>
-
-
-<h2>📝 Recent Notes</h2>
-
-
-<ul id="recentNotes">
-
-</ul>
-
-
-</div>
-
-
-
-
-
-
-<div>
-
-
-<h2>📊 Recent Activity</h2>
-
-
-<ul id="activity">
-
-</ul>
-
-
-</div>
-
-
-
-</section>
-
-
-
-
-
-
-
-
-<script src="script.js"></script>
-
-
+  <header>
+    <h1>NOVA</h1>
+    <p>Home Organization System</p>
+    <div class="datetime"><div>🕘 <span id="clock"></span></div><div>📅 <span id="date"></span></div></div>
+  </header>
+
+  <section class="search">
+    <h2>🔍 Search Nova</h2>
+    <input id="searchInput" placeholder="Search everything in Nova..." aria-label="Search Nova">
+    <button onclick="searchNova()">Search</button>
+    <div id="searchResults"></div>
+  </section>
+
+  <section>
+    <h2>📦 Modules</h2>
+    <div class="modules">
+      <a class="card" href="NovaII/index.html"><h1>🛏</h1><h3>Room</h3><p>Inventory &amp; Tasks</p></a>
+      <a class="card" href="NovaK/index.html"><h1>🍳</h1><h3>Kitchen</h3><p>Inventory &amp; Shopping</p></a>
+      <a class="card" href="NovaG/index.html"><h1>🚗</h1><h3>Garage</h3><p>Tools &amp; Storage</p></a>
+      <a class="card" href="NovaS/index.html"><h1>🛠</h1><h3>Shed</h3><p>Projects &amp; Storage</p></a>
+      <a class="card" href="NovaB/index.html"><h1>📦</h1><h3>Basement</h3><p>Storage</p></a>
+      <a class="card" href="NovaO/index.html"><h1>🏢</h1><h3>Office</h3><p>Documents &amp; Work</p></a>
+    </div>
+  </section>
+
+  <section>
+    <h2>⚡ Quick Access</h2>
+    <div class="quick">
+      <a href="NovaNotes/index.html">📝 Notes</a>
+      <a href="NovaShopping/index.html">🛒 Shopping List</a>
+      <a href="tasks/index.html">✅ Tasks</a>
+      <a class="planner-home-link" href="planner/index.html"><span>✧</span> Nova Planner <small>Calendar &amp; intelligent planning</small></a>
+      <button onclick="addTask()">➕ Add Task</button>
+    </div>
+  </section>
+
+  <section class="dashboard">
+    <div><h2>📝 Recent Notes</h2><ul id="recentNotes"></ul></div>
+    <div><h2>📊 Recent Activity</h2><ul id="activity"></ul></div>
+  </section>
+
+  <script src="script.js"></script>
 </body>
-
-
 </html>
