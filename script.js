@@ -1,374 +1,79 @@
-// =============================
-// NOVA HOMEPAGE SYSTEM
-// =============================
+// NOVA HOMEPAGE
+// Keeps the existing localStorage-based search, notes, activity and quick task features.
 
-
-
-// CLOCK
-
-
-function updateClock(){
-
-
-let now=new Date();
-
-
-
-document.getElementById("clock")
-.innerHTML =
-now.toLocaleTimeString();
-
-
-
-document.getElementById("date")
-.innerHTML =
-now.toDateString();
-
-
-
+function updateClock() {
+  const now = new Date();
+  const clock = document.getElementById("clock");
+  const date = document.getElementById("date");
+  if (clock) clock.textContent = now.toLocaleTimeString();
+  if (date) date.textContent = now.toDateString();
 }
-
-
-setInterval(updateClock,1000);
-
 updateClock();
+setInterval(updateClock, 1000);
 
+let database;
+try {
+  database = JSON.parse(localStorage.getItem("novaDatabase")) || {items:{},notes:{},activity:[]};
+} catch {
+  database = {items:{},notes:{},activity:[]};
+}
+database.items ||= {};
+database.notes ||= {};
+database.activity ||= [];
 
+function searchNova() {
+  const query = document.getElementById("searchInput").value.trim().toLowerCase();
+  const results = document.getElementById("searchResults");
+  results.replaceChildren();
+  if (!query) { results.textContent = "Type something to search Nova."; return; }
+  let found = false;
 
-
-
-
-
-// DATABASE
-
-
-let database =
-JSON.parse(
-localStorage.getItem("novaDatabase")
-)
-||
-{
-
-items:{},
-
-notes:{},
-
-activity:[]
-
-};
-
-
-
-
-
-
-
-
-// UNIVERSAL SEARCH
-
-
-function searchNova(){
-
-
-let query =
-document
-.getElementById("searchInput")
-.value
-.toLowerCase();
-
-
-
-let results =
-document.getElementById("searchResults");
-
-
-
-results.innerHTML="";
-
-
-
-if(query=="")
-{
-
-results.innerHTML=
-"Type something to search Nova";
-
-return;
-
+  function addMatches(collection, icon) {
+    Object.keys(collection).forEach(module => {
+      (Array.isArray(collection[module]) ? collection[module] : []).forEach(item => {
+        if (String(item).toLowerCase().includes(query)) {
+          const p = document.createElement("p");
+          p.textContent = `${icon} ${module}: ${item}`;
+          results.appendChild(p);
+          found = true;
+        }
+      });
+    });
+  }
+  addMatches(database.items, "📦");
+  addMatches(database.notes, "📝");
+  if (!found) results.textContent = "No results found.";
 }
 
-
-
-
-
-let found=false;
-
-
-
-Object.keys(database.items)
-.forEach(module=>{
-
-
-database.items[module]
-.forEach(item=>{
-
-
-if(item.toLowerCase()
-.includes(query))
-{
-
-
-let p=document.createElement("p");
-
-
-p.innerHTML=
-"📦 "
-+
-module
-+
-": "
-+
-item;
-
-
-results.appendChild(p);
-
-
-found=true;
-
-
+function loadNotes() {
+  const list = document.getElementById("recentNotes");
+  list.replaceChildren();
+  Object.keys(database.notes).forEach(module => {
+    (Array.isArray(database.notes[module]) ? database.notes[module] : []).slice(-3).forEach(note => {
+      const li = document.createElement("li");
+      li.textContent = `☐ ${note}`;
+      list.appendChild(li);
+    });
+  });
 }
 
-
-
-});
-
-
-});
-
-
-
-
-
-
-Object.keys(database.notes)
-.forEach(module=>{
-
-
-database.notes[module]
-.forEach(note=>{
-
-
-if(note.toLowerCase()
-.includes(query))
-{
-
-
-let p=document.createElement("p");
-
-
-p.innerHTML=
-"📝 "
-+
-module
-+
-": "
-+
-note;
-
-
-results.appendChild(p);
-
-
-found=true;
-
-
+function loadActivity() {
+  const list = document.getElementById("activity");
+  list.replaceChildren();
+  database.activity.slice(-5).reverse().forEach(item => {
+    const li = document.createElement("li");
+    li.textContent = `✓ ${item}`;
+    list.appendChild(li);
+  });
 }
 
-
-
-});
-
-
-});
-
-
-
-
-
-if(!found)
-
-{
-
-results.innerHTML=
-"No results found";
-
+function addTask() {
+  const task = prompt("New Nova task:");
+  if (!task || !task.trim()) return;
+  database.activity.push(`Added task: ${task.trim()}`);
+  localStorage.setItem("novaDatabase", JSON.stringify(database));
+  loadActivity();
 }
-
-
-
-}
-
-
-
-
-
-
-
-
-// RECENT NOTES
-
-
-function loadNotes(){
-
-
-let list =
-document.getElementById("recentNotes");
-
-
-list.innerHTML="";
-
-
-
-Object.keys(database.notes)
-.forEach(module=>{
-
-
-database.notes[module]
-.slice(-3)
-.forEach(note=>{
-
-
-let li=document.createElement("li");
-
-
-li.innerHTML=
-"☐ "
-+
-note;
-
-
-list.appendChild(li);
-
-
-});
-
-
-});
-
-
-}
-
-
-
-
-
-
-
-
-
-// ACTIVITY
-
-
-function loadActivity(){
-
-
-let list =
-document.getElementById("activity");
-
-
-list.innerHTML="";
-
-
-
-database.activity
-.slice(-5)
-.reverse()
-.forEach(item=>{
-
-
-let li=document.createElement("li");
-
-
-li.innerHTML=
-"✓ "
-+
-item;
-
-
-list.appendChild(li);
-
-
-});
-
-
-
-}
-
-
-
-
-
-
-
-
-
-
-// ADD TASK
-
-
-function addTask(){
-
-
-let task =
-prompt(
-"New Nova task:"
-);
-
-
-
-if(task)
-
-{
-
-
-if(!database.activity)
-database.activity=[];
-
-
-
-database.activity.push(
-"Added task: "
-+
-task
-);
-
-
-
-localStorage.setItem(
-
-"novaDatabase",
-
-JSON.stringify(database)
-
-);
-
-
-
-loadActivity();
-
-
-}
-
-
-
-}
-
-
-
-
-
 
 loadNotes();
-
 loadActivity();
