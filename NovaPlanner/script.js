@@ -553,11 +553,34 @@
   }
   document.querySelectorAll("[data-filter]").forEach(btn=>btn.addEventListener("click",()=>{taskFilter=btn.dataset.filter;document.querySelectorAll("[data-filter]").forEach(b=>b.classList.toggle("active",b===btn));renderTasks();}));
 
-  function getTaskDateItems(date){
-    const tasks=state.tasks.filter(t=>t.due&&sameDay(parseLocalDate(t.due),date));
-    const events=(state.events||[]).filter(e=>e.starts_at&&sameDay(new Date(e.starts_at),date)).map(e=>({id:e.id,title:e.title,priority:"low",eventType:e.event_type}));
-    return [...tasks,...events];
-  }
+  
+function getTaskDateItems(date) {
+  const tasks = state.tasks.filter(
+    t => t.due && sameDay(parseLocalDate(t.due), date)
+  );
+
+  const events = (state.events || [])
+    .filter(e => e.starts_at && sameDay(new Date(e.starts_at), date))
+    .map(e => ({
+      id: e.id,
+      title: e.title,
+      priority: "low",
+      eventType: e.event_type
+    }));
+
+  // Include recurring commitments from the Setup page.
+  const recurring = (state.recurring || [])
+    .filter(r => Number(r.day) === date.getDay())
+    .map(r => ({
+      id: r.id,
+      title: `${r.name} · ${r.start}–${r.end}`,
+      priority: "low",
+      eventType: "recurring"
+    }));
+
+  return [...tasks, ...events, ...recurring];
+}
+
   function renderMiniCalendar(){
     const first=new Date(today.getFullYear(),today.getMonth(),1), start=startOfWeek(first);
     const weekdays=["S","M","T","W","T","F","S"];
