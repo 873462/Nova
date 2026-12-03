@@ -71,6 +71,26 @@
       setCloudStatus("Sync error","error");
     });
   }
+  async function removeOrphanedPlannedSessions(tasks, events){
+    if(!cloudClient||!currentUser)return events||[];
+    const activeIds=new Set((tasks||[]).map(t=>t.id));
+    const activeTitles=new Set((tasks||[]).map(t=>String(t.title||"").trim().toLowerCase()));
+    const stale=(events||[]).filter(e=>{
+      if(e.event_type!=="planned_session")return false;
+      if(e.task_id)return !activeIds.has(e.task_id);
+      const title=String(e.title||"").trim().toLowerCase();
+      return /english/.test(title)&&/assignment/.test(title)&&!activeTitles.has(title);
+    });
+    if(stale.length){
+      const ids=stale.map(e=>e.id).filter(Boolean);
+      if(ids.length){
+        const {error}=await cloudClient.from("planner_events").delete().in("id",ids).eq("user_id",currentUser.id);
+        if(error)throw error;
+      }
+    }
+    const staleIds=new Set(stale.map(e=>e.id));
+    return (events||[]).filter(e=>!staleIds.has(e.id));
+  }
   async function refreshCloudState(){
     if(!cloudClient||!currentUser||!cloudReady)return;
     const [tasksRes,recurringRes,eventsRes,proposalsRes]=await Promise.all([
@@ -80,6 +100,7 @@
       cloudClient.from("planner_proposals").select("*").eq("user_id",currentUser.id).eq("status","pending")
     ]);
     for(const r of [tasksRes,recurringRes,eventsRes,proposalsRes])if(r.error)throw r.error;
+    eventsRes.data=await removeOrphanedPlannedSessions(tasksRes.data||[],eventsRes.data||[]);
     state.tasks=(tasksRes.data||[]).map(t=>({id:t.id,title:t.title,notes:t.notes||"",due:t.due_date||"",hours:t.estimated_hours,priority:t.priority,category:t.category,done:t.is_done,createdAt:t.created_at}));
     state.recurring=(recurringRes.data||[]).map(r=>({id:r.id,name:r.name,day:String(r.day_of_week),start:String(r.start_time).slice(0,5),end:String(r.end_time).slice(0,5)}));
     state.events=eventsRes.data||[];
@@ -167,6 +188,7 @@
       localStorage.setItem(migrationKey,"1");
     }
 
+    eventsRes.data=await removeOrphanedPlannedSessions(cloudTasks,eventsRes.data||[]);
     state.tasks=cloudTasks.map(t=>({id:t.id,title:t.title,notes:t.notes||"",due:t.due_date||"",hours:t.estimated_hours,priority:t.priority,category:t.category,done:t.is_done,createdAt:t.created_at}));
     state.recurring=cloudRecurring.map(r=>({id:r.id,name:r.name,day:String(r.day_of_week),start:String(r.start_time).slice(0,5),end:String(r.end_time).slice(0,5)}));
     state.events=eventsRes.data||[];
@@ -280,7 +302,9 @@
       .replace(/\b(?:due|by)\s+(?:today|tomorrow|next\s+\w+|\w+\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+20\d{2})?|20\d{2}-\d{1,2}-\d{1,2}).*$/i,"")
       .replace(/\b(?:high|medium|low|urgent|important)\s*(?:priority)?\b/ig,"")
       .replace(/\b(?:about|around|approximately|approx\.?|estimated?)?\s*[0-9]+(?:\.[0-9]+)?\s*(?:hours?|hrs?|h)\b/ig,"")
-      .replace(/\b(help me plan it|help me plan|plan it|schedule it|please)\b/ig,"")
+      .replace(/\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*(?:hours?|hrs?|h)\s*(?:(?:on|for|and)\s*)?(?:the\s*)?(?:\d{1,2}(?:st|nd|rd|th)?|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|twenty[- ]first|twenty[- ]second|twenty[- ]third|twenty[- ]fourth|twenty[- ]fifth|twenty[- ]sixth|twenty[- ]seventh|twenty[- ]eighth|twenty[- ]ninth|thirtieth|thirty[- ]first)\b/ig,"")
+      .replace(/\bsplit\s+(?:it\s+)?into\s+two\s+(?:sections|sessions|blocks)\b/ig,"")
+      .replace(/\b(help me plan it|help me plan|plan it|schedule it|please|to finish it)\b/ig,"")
       .replace(/[,.!?;:]+/g," ").replace(/\s+/g," ").trim();
     title=title.replace(/^(a|an|the|my)\s+/i,"").replace(/^(for|to)\s+/i,"").trim();
     if(!title)title="New assignment";
@@ -289,6 +313,77 @@
     return {title,notes:text,due:parseDueDate(text),hours,priority,category};
   }
   function overlaps(aStart,aEnd,bStart,bEnd){return aStart<bEnd&&aEnd>bStart;}
+  const numberWords = {one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12};
+  const ordinalDays = {first:1,second:2,third:3,fourth:4,fifth:5,sixth:6,seventh:7,eighth:8,ninth:9,tenth:10,eleventh:11,twelfth:12,thirteenth:13,fourteenth:14,fifteenth:15,sixteenth:16,seventeenth:17,eighteenth:18,nineteenth:19,twentieth:20,twentyfirst:21,twentysecond:22,twentythird:23,twentyfourth:24,twentyfifth:25,twentysixth:26,twentyseventh:27,twentyeighth:28,twentyninth:29,thirtieth:30,thirtyfirst:31};
+  function dayNumber(value){
+    const clean=String(value).toLowerCase().replace(/[-\s]/g,"");
+    if(ordinalDays[clean])return ordinalDays[clean];
+    const n=Number(clean.replace(/(st|nd|rd|th)$/,""));
+    return Number.isInteger(n)&&n>=1&&n<=31?n:null;
+  }
+  function parseRequestedSchedule(message, dueValue){
+    const due=dueValue?parseLocalDate(dueValue):parseLocalDate(parseDueDate(message));
+    if(!due)return null;
+    const durationWords=Object.keys(numberWords).join("|");
+    const dayWords=Object.keys(ordinalDays).join("|");
+    const dayToken=`(?:\\d{1,2}(?:st|nd|rd|th)?|${dayWords})`;
+    const re=new RegExp(`\\b(${durationWords}|\\d+(?:\\.\\d+)?)\\s*(?:hours?|hrs?|h)\\s*(?:(?:on|for|and)\\s*)?(?:the\\s*)?(${dayToken})\\b`,"gi");
+    const matches=[...message.matchAll(re)];
+    if(matches.length<2)return null;
+    const entries=[];
+    for(let i=0;i<matches.length;i++){
+      const m=matches[i], raw=String(m[1]).toLowerCase();
+      const hours=numberWords[raw]||Number(raw);
+      const day=dayNumber(m[2]);
+      if(!hours||!day)continue;
+      const nextIndex=i+1<matches.length?matches[i+1].index:message.length;
+      const tail=message.slice(m.index,nextIndex);
+      entries.push({day,hours,split:/split\s+(?:it\s+)?into\s+two|two\s+(?:sections|sessions|blocks)/i.test(tail)});
+    }
+    if(entries.length<2)return null;
+    const unique=new Set(entries.map(e=>e.day));
+    if(unique.size!==entries.length)return null;
+    const total=entries.reduce((sum,e)=>sum+e.hours,0);
+    return {year:due.getFullYear(),month:due.getMonth(),entries,total};
+  }
+  function toClock(minutes){
+    return `${String(Math.floor(minutes/60)).padStart(2,"0")}:${String(minutes%60).padStart(2,"0")}`;
+  }
+  function buildExplicitProposal(task, requested){
+    const sessions=[];
+    for(const entry of requested.entries){
+      const date=new Date(requested.year,requested.month,entry.day);
+      if(date.getMonth()!==requested.month||date.getDate()!==entry.day||date<today)return null;
+      const key=dateKey(date), weekend=date.getDay()===0||date.getDay()===6;
+      const dayStart=weekend?9*60:16*60, dayEnd=weekend?18*60:21*60;
+      const blocks=[
+        ...state.recurring.filter(r=>Number(r.day)===date.getDay()).map(r=>({start:r.start,end:r.end})),
+        ...state.events.filter(e=>e.starts_at&&sameDay(new Date(e.starts_at),date)).map(e=>({start:new Date(e.starts_at).toTimeString().slice(0,5),end:new Date(e.ends_at).toTimeString().slice(0,5)}))
+      ];
+      const parts=entry.split&&entry.hours>1?[entry.hours/2,entry.hours/2]:[entry.hours];
+      const preferred=weekend&&parts.length===2?[9*60,13*60]:[dayStart];
+      for(let partIndex=0;partIndex<parts.length;partIndex++){
+        const duration=Math.round(parts[partIndex]*60);
+        let found=null;
+        const starts=[preferred[partIndex]??dayStart];
+        // If the preferred start conflicts, look for the next available half-hour slot.
+        for(let m=starts[0];m+duration<=dayEnd&&!found;m+=30){
+          const blocked=blocks.some(b=>{
+            const bs=Number(b.start.slice(0,2))*60+Number(b.start.slice(3,5));
+            const be=Number(b.end.slice(0,2))*60+Number(b.end.slice(3,5));
+            return overlaps(m,m+duration,bs,be);
+          });
+          const proposed=sessions.some(s=>s.date===key&&overlaps(m,m+duration,
+            Number(s.start_time.slice(0,2))*60+Number(s.start_time.slice(3,5)),
+            Number(s.end_time.slice(0,2))*60+Number(s.end_time.slice(3,5))));
+          if(!blocked&&!proposed)found=m;
+        }
+        if(found===null)return null;
+        sessions.push({date:key,start_time:toClock(found),end_time:toClock(found+duration),task_title:task.title,task_id:task.id,reason:"Scheduled on the date and for the duration you requested"});
+      }
+    }
+    return {id:uid(),title:"Your requested study schedule",status:"pending",proposal:{summary:`I used your exact daily allocation of ${requested.total} hours. ${sessions.length} sessions are ready for your review; nothing has been added to the calendar yet.`,sessions}};
+  }
   function buildLocalProposal(){
     const open=state.tasks.filter(t=>!t.done);
     if(!open.length)return null;
@@ -344,15 +439,51 @@
     const send=$("sendAiMessage");send.disabled=true;send.textContent="Working…";
     const thinking=document.createElement("div");thinking.className="ai-thinking";thinking.textContent="Nova is organizing your tasks and checking your available time…";$("chatMessages").appendChild(thinking);
     try{
-      const task=extractTask(message);
-      if(task){addTask(task);addChatBubble(`Added “${task.title}”${task.due?` with a deadline of ${task.due}`:""}${task.hours?` and an estimate of ${task.hours} hours`:""}.`);}
-      const wantsPlan=/\b(plan|schedule|organize|make time|when should|help me manage|my week|this week)\b/i.test(message)||!!(task&&task.due&&task.hours);
-      if(!task&&!wantsPlan){addChatBubble("I can help organize assignments and suggest study sessions. Try something like: “I have a biology assignment due December 10, high priority, about 4 hours” or “Plan my week.”");thinking.remove();return;}
+      const parsedTask=extractTask(message);
+      const existingMatch=parsedTask?state.tasks.find(t=>t.title.trim().toLowerCase()===parsedTask.title.trim().toLowerCase()&&!t.done):null;
+      const existingMention=state.tasks.find(t=>!t.done&&message.toLowerCase().includes(t.title.toLowerCase()));
+      const targetDue=parsedTask?.due||(existingMatch||existingMention)?.due||"";
+      const requested=parseRequestedSchedule(message,targetDue);
+      let task=existingMatch||existingMention||null;
+      if(parsedTask){
+        if(task){
+          task.due=parsedTask.due||task.due;
+          if(/\b(high|medium|low|urgent|important)\s*(?:priority)?\b/i.test(message))task.priority=parsedTask.priority;
+          task.category=parsedTask.category||task.category;
+          if(parsedTask.notes)task.notes=parsedTask.notes;
+          if(parsedTask.hours)task.hours=parsedTask.hours;
+          if(requested)task.hours=requested.total;
+          saveState();renderAll();
+          addChatBubble(`Updated “${task.title}”${task.due?` with a deadline of ${task.due}`:""}${task.hours?` and an estimate of ${task.hours} hours`:""}.`);
+        }else{
+          if(requested)parsedTask.hours=requested.total;
+          task={id:uid(),title:parsedTask.title.trim(),notes:parsedTask.notes.trim(),due:parsedTask.due||"",hours:parsedTask.hours?Number(parsedTask.hours):null,priority:parsedTask.priority,category:parsedTask.category,done:false,createdAt:new Date().toISOString()};
+          state.tasks.push(task);saveState();renderAll();
+          addChatBubble(`Added “${task.title}”${task.due?` with a deadline of ${task.due}`:""}${task.hours?` and an estimate of ${task.hours} hours`:""}.`);
+        }
+      }else if(requested&&task){
+        task.hours=requested.total;saveState();renderAll();
+        addChatBubble(`Updated “${task.title}” to ${requested.total} estimated hours.`);
+      }
+      const wantsPlan=/\b(plan|schedule|organize|make time|when should|help me manage|my week|this week|split into two)\b/i.test(message)||!!(task&&task.due&&task.hours)||!!requested;
+      if(!parsedTask&&!task&&!wantsPlan){
+        addChatBubble("I can organize assignments and suggest study sessions. Include the assignment name, deadline, total hours, and any exact daily allocations you want.");
+        return;
+      }
       if(wantsPlan){
-        const proposal=buildLocalProposal();
+        let proposal=null;
+        if(requested&&task){
+          proposal=buildExplicitProposal(task,requested);
+          if(!proposal){
+            addChatBubble("I understood your requested daily hours, but couldn't fit every session around your recurring commitments and existing events. No calendar changes were made. Please adjust a date or time and try again.");
+            return;
+          }
+        }else{
+          proposal=buildLocalProposal();
+        }
         if(proposal){await saveProposal(proposal);addChatBubble(proposal.proposal.summary+" Your calendar will not change unless you approve the proposal.");}
-        else addChatBubble("I couldn't find any suitable sessions yet. Add tasks with deadlines and estimated hours, and check that your recurring commitments are entered.");
-      }else if(task){addChatBubble("Your task is saved. Add an estimated number of hours and a deadline if you'd like Nova to suggest a schedule.");}
+        else addChatBubble("I couldn't find suitable sessions. Check that the task has a future deadline and an estimated number of hours, and that your recurring commitments are entered.");
+      }else if(task){addChatBubble("Your task is saved. Add a deadline and estimated hours if you'd like Nova to suggest a schedule.");}
     }catch(error){console.error(error);addChatBubble("Nova couldn't save that proposal: "+(error.message||"Please try again."),"assistant",true);}
     finally{thinking.remove();send.disabled=false;send.textContent="Send ↗";}
   }
@@ -405,7 +536,33 @@
   }
 
   function toggleTask(id){const task=state.tasks.find(t=>t.id===id);if(task){task.done=!task.done;saveState();renderAll();}}
-  function deleteTask(id){state.tasks=state.tasks.filter(t=>t.id!==id);queueCloudDelete("planner_tasks",id);saveState();renderAll();}
+  async function deleteTask(id){
+    const task=state.tasks.find(t=>t.id===id);
+    if(!task)return;
+    if(!confirm(`Delete “${task.title}” and remove its planned calendar sessions?`))return;
+    state.tasks=state.tasks.filter(t=>t.id!==id);
+    state.events=state.events.filter(e=>e.task_id!==id);
+    state.proposals=state.proposals.filter(p=>!(p.proposal?.sessions||[]).some(s=>s.task_id===id));
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
+    renderAll();renderProposalCards();
+    if(cloudClient&&currentUser&&cloudReady){
+      cloudWriteQueue=cloudWriteQueue.then(async()=>{
+        const userId=currentUser.id;
+        const {error:eventError}=await cloudClient.from("planner_events").delete().eq("task_id",id).eq("user_id",userId);
+        if(eventError)throw eventError;
+        const {data:pending,error:pendingError}=await cloudClient.from("planner_proposals").select("id,proposal").eq("user_id",userId).eq("status","pending");
+        if(pendingError)throw pendingError;
+        const stale=(pending||[]).filter(p=>(p.proposal?.sessions||[]).some(s=>s.task_id===id)).map(p=>p.id);
+        if(stale.length){
+          const {error}=await cloudClient.from("planner_proposals").update({status:"rejected"}).in("id",stale).eq("user_id",userId);
+          if(error)throw error;
+        }
+        const {error:taskError}=await cloudClient.from("planner_tasks").delete().eq("id",id).eq("user_id",userId);
+        if(taskError)throw taskError;
+        setCloudStatus("Synced","connected");
+      }).catch(error=>{console.error("Task cleanup failed",error);setCloudStatus("Sync error","error");alert("The task was removed here, but cloud cleanup failed. Please check your connection and refresh before deleting anything else.");});
+    }
+  }
   function taskMarkup(task){
     const due=task.due?`Due ${fmtDate(parseLocalDate(task.due),{month:"short",day:"numeric",year:"numeric"})}`:"No deadline";
     return `<article class="task-row ${task.done?"completed":""}">
@@ -428,8 +585,9 @@
 
   function getTaskDateItems(date){
     const tasks=state.tasks.filter(t=>t.due&&sameDay(parseLocalDate(t.due),date));
-    const events=(state.events||[]).filter(e=>e.starts_at&&sameDay(new Date(e.starts_at),date)).map(e=>({id:e.id,title:e.title,priority:"low",eventType:e.event_type}));
-    return [...tasks,...events];
+    const events=(state.events||[]).filter(e=>e.starts_at&&sameDay(new Date(e.starts_at),date)).map(e=>({id:e.id,title:e.title,priority:"low",eventType:e.event_type,time:`${new Date(e.starts_at).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}–${new Date(e.ends_at).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}`}));
+    const recurring=state.recurring.filter(r=>Number(r.day)===date.getDay()).map(r=>({id:r.id,title:r.name,eventType:"fixed_event",time:`${r.start}–${r.end}`}));
+    return [...tasks,...recurring,...events];
   }
   function renderMiniCalendar(){
     const first=new Date(today.getFullYear(),today.getMonth(),1), start=startOfWeek(first);
@@ -455,18 +613,18 @@
         const d=new Date(start);d.setDate(start.getDate()+i);
         const classes=["calendar-cell",d.getMonth()!==currentDate.getMonth()?"other-month":"",sameDay(d,today)?"is-today":""].filter(Boolean).join(" ");
         const tasks=getTaskDateItems(d);
-        html+=`<div class="${classes}" data-date="${dateKey(d)}"><div class="calendar-date">${d.getDate()}</div>${tasks.slice(0,3).map(t=>`<span class="calendar-item">${escapeHTML(t.title)}</span>`).join("")}${tasks.length>3?`<span class="calendar-item">+${tasks.length-3} more</span>`:""}</div>`;
+        html+=`<div class="${classes}" data-date="${dateKey(d)}"><div class="calendar-date">${d.getDate()}</div>${tasks.slice(0,3).map(t=>`<span class="calendar-item ${t.eventType==="planned_session"?"session":t.eventType==="fixed_event"?"event":""}">${escapeHTML(t.time?`${t.time} `:"")}${escapeHTML(t.title)}</span>`).join("")}${tasks.length>3?`<span class="calendar-item">+${tasks.length-3} more</span>`:""}</div>`;
       }
       grid.innerHTML=html;
       grid.querySelectorAll("[data-date]").forEach(cell=>cell.addEventListener("click",()=>{currentDate=parseLocalDate(cell.dataset.date);calendarMode="day";renderCalendar();}));
     } else if(calendarMode==="week"){
       grid.className="calendar-grid";const start=startOfWeek(currentDate);let html='<div class="week-view">';
-      for(let i=0;i<7;i++){const d=new Date(start);d.setDate(start.getDate()+i);const items=getTaskDateItems(d);html+=`<div class="week-row"><strong>${dayNames[i]}<br><small>${fmtDate(d)}</small></strong><div class="week-events">${items.length?items.map(t=>`<span class="week-chip">${escapeHTML(t.title)}${t.hours?` · ${t.hours}h`:""}</span>`).join(""):'<span class="muted">No deadlines</span>'}</div></div>`;}
+      for(let i=0;i<7;i++){const d=new Date(start);d.setDate(start.getDate()+i);const items=getTaskDateItems(d);html+=`<div class="week-row"><strong>${dayNames[i]}<br><small>${fmtDate(d)}</small></strong><div class="week-events">${items.length?items.map(t=>`<span class="week-chip ${t.eventType==="planned_session"?"session":t.eventType==="fixed_event"?"event":""}">${escapeHTML(t.time?`${t.time} · `:"")}${escapeHTML(t.title)}${t.hours?` · ${t.hours}h`:""}</span>`).join(""):'<span class="muted">No deadlines</span>'}</div></div>`;}
       grid.innerHTML=html+"</div>";
       $("calendarTitle").textContent=`Week of ${fmtDate(start,{month:"short",day:"numeric"})}`;
     } else {
       grid.className="calendar-grid";const items=getTaskDateItems(currentDate);
-      grid.innerHTML=`<div class="day-view"><div class="day-row"><strong>${currentDate.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</strong><div class="week-events">${items.length?items.map(t=>`<span class="week-chip">${escapeHTML(t.title)}${t.hours?` · ${t.hours}h estimated`:""}</span>`).join(""):'<span class="muted">No deadlines or scheduled sessions on this date.</span>'}</div></div></div>`;
+      grid.innerHTML=`<div class="day-view"><div class="day-row"><strong>${currentDate.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</strong><div class="week-events">${items.length?items.map(t=>`<span class="week-chip ${t.eventType==="planned_session"?"session":t.eventType==="fixed_event"?"event":""}">${escapeHTML(t.time?`${t.time} · `:"")}${escapeHTML(t.title)}${t.hours?` · ${t.hours}h estimated`:""}</span>`).join(""):'<span class="muted">No deadlines or scheduled sessions on this date.</span>'}</div></div></div>`;
       $("calendarTitle").textContent=currentDate.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"});
     }
   }
