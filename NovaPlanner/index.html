@@ -122,13 +122,15 @@
           <section class="panel">
             <div class="panel-heading"><div><p class="eyebrow">REPEATING COMMITMENTS</p><h2>Weekly schedule</h2></div></div>
             <form id="recurringForm" class="stack-form">
-              <label>Activity name<input id="recurringName" type="text" placeholder="e.g. School, violin, work" required maxlength="100"></label>
+              <label>Activity name<input id="recurringName" type="text" placeholder="e.g. Home Gym, violin, work" required maxlength="100"></label>
               <div class="form-row">
                 <label>Day<select id="recurringDay"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label>
                 <label>Start<input id="recurringStart" type="time" value="09:00" required></label>
                 <label>End<input id="recurringEnd" type="time" value="10:00" required></label>
               </div>
-              <button class="primary-button" type="submit">＋ Add commitment</button>
+              <label class="recurring-repeat-option"><input id="recurringWeekdays" type="checkbox"> Repeat Monday–Friday</label>
+              <label>Exercise / activity notes <span class="optional">(optional)</span><textarea id="recurringNotes" rows="3" maxlength="1000" placeholder="e.g. Warm-up, exercises, sets, reminders..."></textarea></label>
+              <div class="recurring-form-actions"><button class="primary-button" id="recurringSubmit" type="submit">＋ Add commitment</button><button class="secondary-button hidden" id="cancelRecurringEdit" type="button">Cancel edit</button></div>
             </form>
             <div id="recurringList" class="recurring-list"></div>
           </section>

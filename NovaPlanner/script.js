@@ -46,7 +46,7 @@
     if(side) side.textContent=kind==="connected"?"Your planner is synced to your Nova account.":"Sign in to sync your planner across devices.";
   }
   function dbTask(t){return {id:t.id,user_id:currentUser.id,title:t.title,notes:t.notes||"",due_date:t.due||null,estimated_hours:t.hours||null,priority:t.priority||"medium",category:t.category||"Other",is_done:!!t.done};}
-  function dbRecurring(r){return {id:r.id,user_id:currentUser.id,name:r.name,day_of_week:Number(r.day),start_time:r.start,end_time:r.end};}
+  function dbRecurring(r){return {id:r.id,user_id:currentUser.id,name:r.name,day_of_week:Number(r.day),start_time:r.start,end_time:r.end,notes:r.notes||""};}
   async function syncStateToCloud(){
     if(!cloudClient||!currentUser||!cloudReady)return;
     const taskRows=state.tasks.map(dbTask), recurringRows=state.recurring.map(dbRecurring);
@@ -102,7 +102,7 @@
     for(const r of [tasksRes,recurringRes,eventsRes,proposalsRes])if(r.error)throw r.error;
     eventsRes.data=await removeOrphanedPlannedSessions(tasksRes.data||[],eventsRes.data||[]);
     state.tasks=(tasksRes.data||[]).map(t=>({id:t.id,title:t.title,notes:t.notes||"",due:t.due_date||"",hours:t.estimated_hours,priority:t.priority,category:t.category,done:t.is_done,createdAt:t.created_at}));
-    state.recurring=(recurringRes.data||[]).map(r=>({id:r.id,name:r.name,day:String(r.day_of_week),start:String(r.start_time).slice(0,5),end:String(r.end_time).slice(0,5)}));
+    state.recurring=(recurringRes.data||[]).map(r=>({id:r.id,name:r.name,day:String(r.day_of_week),start:String(r.start_time).slice(0,5),end:String(r.end_time).slice(0,5),notes:r.notes||""}));
     state.events=eventsRes.data||[];
     state.proposals=proposalsRes.data||[];
     localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
@@ -190,7 +190,7 @@
 
     eventsRes.data=await removeOrphanedPlannedSessions(cloudTasks,eventsRes.data||[]);
     state.tasks=cloudTasks.map(t=>({id:t.id,title:t.title,notes:t.notes||"",due:t.due_date||"",hours:t.estimated_hours,priority:t.priority,category:t.category,done:t.is_done,createdAt:t.created_at}));
-    state.recurring=cloudRecurring.map(r=>({id:r.id,name:r.name,day:String(r.day_of_week),start:String(r.start_time).slice(0,5),end:String(r.end_time).slice(0,5)}));
+    state.recurring=cloudRecurring.map(r=>({id:r.id,name:r.name,day:String(r.day_of_week),start:String(r.start_time).slice(0,5),end:String(r.end_time).slice(0,5),notes:r.notes||""}));
     state.events=eventsRes.data||[];
     state.proposals=proposalsRes.data||[];
     localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
@@ -633,16 +633,48 @@
   $("nextMonth").addEventListener("click",()=>{if(calendarMode==="month")currentDate.setMonth(currentDate.getMonth()+1);else currentDate.setDate(currentDate.getDate()+(calendarMode==="week"?7:1));renderCalendar();});
   $("goToday").addEventListener("click",()=>{currentDate=new Date(today);renderCalendar();});
 
+  let editingRecurringId=null;
+  function resetRecurringForm(){
+    editingRecurringId=null;
+    $("recurringForm").reset();
+    $("recurringStart").value="09:00";$("recurringEnd").value="10:00";
+    $("recurringWeekdays").disabled=false;
+    $("recurringSubmit").textContent="＋ Add commitment";
+    $("cancelRecurringEdit").classList.add("hidden");
+  }
   function renderRecurring(){
     const list=$("recurringList");
     const sorted=[...state.recurring].sort((a,b)=>Number(a.day)-Number(b.day)||a.start.localeCompare(b.start));
-    list.innerHTML=sorted.length?sorted.map(item=>`<div class="recurring-item"><div><strong>${escapeHTML(item.name)}</strong><small>${dayNames[Number(item.day)]} · ${escapeHTML(item.start)}–${escapeHTML(item.end)}</small></div><button class="delete-button" data-remove-recurring="${item.id}" aria-label="Remove commitment">×</button></div>`).join(""):'<p class="subheading">No recurring commitments added yet.</p>';
-    list.querySelectorAll("[data-remove-recurring]").forEach(btn=>btn.addEventListener("click",()=>{const id=btn.dataset.removeRecurring;state.recurring=state.recurring.filter(x=>x.id!==id);queueCloudDelete("planner_recurring",id);saveState();renderRecurring();}));
+    list.innerHTML=sorted.length?sorted.map(item=>`<div class="recurring-item"><div class="recurring-item-copy"><strong>${escapeHTML(item.name)}</strong><small>${dayNames[Number(item.day)]} · ${escapeHTML(item.start)}–${escapeHTML(item.end)}</small>${item.notes?`<p class="recurring-notes">${escapeHTML(item.notes)}</p>`:""}</div><div class="recurring-item-actions"><button class="secondary-button compact" type="button" data-edit-recurring="${item.id}">Edit</button><button class="delete-button" type="button" data-remove-recurring="${item.id}" aria-label="Remove commitment">×</button></div></div>`).join(""):'<p class="subheading">No recurring commitments added yet.</p>';
+    list.querySelectorAll("[data-edit-recurring]").forEach(btn=>btn.addEventListener("click",()=>{
+      const item=state.recurring.find(x=>x.id===btn.dataset.editRecurring);if(!item)return;
+      editingRecurringId=item.id;
+      $("recurringName").value=item.name;$("recurringDay").value=String(item.day);
+      $("recurringStart").value=item.start;$("recurringEnd").value=item.end;
+      $("recurringNotes").value=item.notes||"";$("recurringWeekdays").checked=false;$("recurringWeekdays").disabled=true;
+      $("recurringSubmit").textContent="Save changes";$("cancelRecurringEdit").classList.remove("hidden");
+      $("recurringName").focus();
+      $("recurringForm").scrollIntoView({behavior:"smooth",block:"nearest"});
+    }));
+    list.querySelectorAll("[data-remove-recurring]").forEach(btn=>btn.addEventListener("click",()=>{
+      const id=btn.dataset.removeRecurring;
+      if(!confirm("Remove this recurring commitment?"))return;
+      state.recurring=state.recurring.filter(x=>x.id!==id);queueCloudDelete("planner_recurring",id);saveState();
+      if(editingRecurringId===id)resetRecurringForm();renderRecurring();renderCalendar();renderMiniCalendar();
+    }));
   }
+  $("cancelRecurringEdit").addEventListener("click",resetRecurringForm);
   $("recurringForm").addEventListener("submit",e=>{
-    e.preventDefault();const name=$("recurringName").value.trim(),start=$("recurringStart").value,end=$("recurringEnd").value;
+    e.preventDefault();const name=$("recurringName").value.trim(),start=$("recurringStart").value,end=$("recurringEnd").value,notes=$("recurringNotes").value.trim();
     if(!name||!start||!end||end<=start){alert("Please enter a valid activity and an end time later than the start time.");return;}
-    state.recurring.push({id:uid(),name,day:$("recurringDay").value,start,end});saveState();$("recurringForm").reset();$("recurringStart").value="09:00";$("recurringEnd").value="10:00";renderRecurring();
+    if(editingRecurringId){
+      const item=state.recurring.find(x=>x.id===editingRecurringId);
+      if(item){item.name=name;item.day=$("recurringDay").value;item.start=start;item.end=end;item.notes=notes;}
+    }else{
+      const days=$("recurringWeekdays").checked?[1,2,3,4,5]:[Number($("recurringDay").value)];
+      for(const day of days)state.recurring.push({id:uid(),name,day:String(day),start,end,notes});
+    }
+    saveState();resetRecurringForm();renderRecurring();renderCalendar();renderMiniCalendar();
   });
 
   function renderOverview(){
