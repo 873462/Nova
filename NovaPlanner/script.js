@@ -532,7 +532,49 @@
   }
 
   function toggleTask(id){const task=state.tasks.find(t=>t.id===id);if(task){task.done=!task.done;saveState();renderAll();}}
-  function deleteTask(id){state.tasks=state.tasks.filter(t=>t.id!==id);queueCloudDelete("planner_tasks",id);saveState();renderAll();}
+  function deleteTask(id) {
+  const task = state.tasks.find(t => t.id === id);
+  if (!task) return;
+
+  // Find calendar sessions connected to this task.
+  state.events = (state.events || []).filter(
+    event => event.task_id !== id
+  );
+
+  // Remove the task from the local task list.
+  state.tasks = state.tasks.filter(t => t.id !== id);
+
+  // Delete linked sessions and the task from Supabase.
+  if (cloudClient && currentUser && cloudReady) {
+    cloudWriteQueue = cloudWriteQueue.then(async () => {
+      const { error: eventError } = await cloudClient
+        .from("planner_events")
+        .delete()
+        .eq("task_id", id)
+        .eq("user_id", currentUser.id);
+
+      if (eventError) throw eventError;
+
+      const { error: taskError } = await cloudClient
+        .from("planner_tasks")
+        .delete()
+        .eq("id", id)
+        .eq("user_id", currentUser.id);
+
+      if (taskError) throw taskError;
+
+      setCloudStatus("Synced", "connected");
+    }).catch(error => {
+      console.error("Task and session deletion failed:", error);
+      setCloudStatus("Sync error", "error");
+    });
+  } else {
+    queueCloudDelete("planner_tasks", id);
+  }
+
+  saveState();
+  renderAll();
+}
   function taskMarkup(task){
     const due=task.due?`Due ${fmtDate(parseLocalDate(task.due),{month:"short",day:"numeric",year:"numeric"})}`:"No deadline";
     return `<article class="task-row ${task.done?"completed":""}">
