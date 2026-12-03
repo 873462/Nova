@@ -27,8 +27,8 @@
       <a class="side-home" href="../index.html"><span>⌂</span> Nova home</a>
 
       <div class="sidebar-bottom">
-        <div class="sync-indicator"><span class="status-dot"></span><span>Local preview</span></div>
-        <p>Cloud sync will be connected in a later stage.</p>
+        <div class="sync-indicator"><span class="status-dot"></span><span>Cloud sync</span></div>
+        <p>Sign in to sync your planner across devices.</p>
       </div>
     </aside>
 
@@ -38,6 +38,8 @@
         <div class="breadcrumb">NOVA <span>/</span> <strong>PLANNER</strong></div>
         <div class="topbar-right">
           <span class="today-label" id="todayLabel"></span>
+          <span class="cloud-status" id="cloudStatus">Local only</span>
+          <button class="secondary-button compact" id="authButton">Sign in to sync</button>
           <button class="primary-button compact" id="topAddTask">＋ Add task</button>
         </div>
       </header>
@@ -69,16 +71,18 @@
 
           <section class="panel ai-panel">
             <div class="panel-heading">
-              <div class="ai-title"><span class="ai-spark">✧</span><div><p class="eyebrow">PLANNING ASSISTANT</p><h2>Nova AI</h2></div></div>
-              <span class="prototype-tag">PREVIEW</span>
+              <div class="ai-title"><span class="ai-spark">✧</span><div><p class="eyebrow">PLANNING ASSISTANT</p><h2>Nova Assistant</h2></div></div>
+              <span class="prototype-tag">SMART PLANNER</span>
             </div>
-            <p class="ai-intro">Tell Nova what you need to get done. Natural-language AI will be connected in a later stage; for now, add tasks using the form below.</p>
+            <p class="ai-intro">Tell Nova what is coming up. Its built-in planner can capture task details and suggest work sessions for your approval.</p>
+            <div id="chatMessages" class="chat-messages" aria-live="polite"><div class="chat-bubble assistant">Hi! Tell me what you need to get done, how long it may take, and when it is due. You can also ask me to plan your week.</div></div>
             <form id="quickTaskForm" class="quick-entry">
-              <label class="sr-only" for="quickTaskInput">Describe a task</label>
-              <textarea id="quickTaskInput" rows="3" placeholder="Example: Finish my English essay by December 10. It will take about 5 hours."></textarea>
-              <div class="quick-entry-bottom"><span>Saved on this device for now</span><button class="primary-button" type="submit">Add to tasks ↗</button></div>
+              <label class="sr-only" for="quickTaskInput">Message Nova</label>
+              <textarea id="quickTaskInput" rows="3" placeholder="e.g. I have an English assignment due December 10. High priority, around 5 hours. Help me plan it."></textarea>
+              <div class="quick-entry-bottom"><span>Nova Assistant · Your schedule changes only after approval</span><button class="primary-button" id="sendAiMessage" type="submit">Send ↗</button></div>
             </form>
-            <div class="ai-note"><span>✦</span> AI scheduling and proposed plans will arrive after the database and AI connection are added.</div>
+            <div id="proposalArea" class="proposal-area"></div>
+            <div class="ai-note"><span>✦</span> Nova uses built-in scheduling rules, your tasks, and recurring commitments. No external AI API is called.</div>
           </section>
         </div>
 
@@ -130,15 +134,15 @@
           </section>
           <section class="panel guidance-panel">
             <p class="eyebrow">HOW THIS WILL WORK</p><h2>Give Nova the shape of your week.</h2>
-            <p>Recurring commitments are fixed time blocks. Later, the scheduling engine will use them as unavailable time when proposing study sessions and other tasks.</p>
+            <p>Recurring commitments are fixed time blocks. Nova works around them when suggesting study sessions and other tasks.</p>
             <div class="guidance-item"><span>01</span><div><strong>Enter fixed commitments</strong><small>School, work, lessons, activities and travel.</small></div></div>
-            <div class="guidance-item"><span>02</span><div><strong>Set your preferences</strong><small>Preferred study times, breaks and daily workload limits will be added next.</small></div></div>
+            <div class="guidance-item"><span>02</span><div><strong>Set your preferences</strong><small>Preferred study times, breaks and daily workload limits can be refined as you use Nova.</small></div></div>
             <div class="guidance-item"><span>03</span><div><strong>Review Nova's proposal</strong><small>Nothing will be added to your planned calendar without your approval.</small></div></div>
           </section>
         </div>
       </section>
 
-      <footer class="app-footer"><span> NOVA PLANNER <i>•</i> FOUNDATION BUILD</span><span>Local preview · Supabase not connected</span></footer>
+      <footer class="app-footer"><span> NOVA PLANNER <i>•</i> SUPABASE + SMART SCHEDULING</span><span>Supabase sync requires your project URL, public key, and database setup.</span></footer>
     </main>
   </div>
 
@@ -159,6 +163,8 @@
       <p class="form-feedback" id="formFeedback" role="status"></p>
     </form>
   </dialog>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
   <script src="script.js"></script>
 </body>
 </html>

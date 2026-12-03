@@ -1,6 +1,5 @@
-/* NOVA PLANNER — foundation build
-   Data is stored in this browser's localStorage for now.
-   Supabase and AI scheduling will be connected in a later stage. */
+/* NOVA PLANNER — Supabase sync + built-in, no-API scheduling assistant.
+   The assistant runs in this browser and does not call a paid AI service. */
 (() => {
   "use strict";
   const STORAGE_KEY = "novaPlanner_v1";
@@ -16,14 +15,198 @@
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
       return {
         tasks: Array.isArray(saved.tasks) ? saved.tasks : [],
-        recurring: Array.isArray(saved.recurring) ? saved.recurring : []
+        recurring: Array.isArray(saved.recurring) ? saved.recurring : [],
+        events: Array.isArray(saved.events) ? saved.events : [],
+        proposals: Array.isArray(saved.proposals) ? saved.proposals : []
       };
-    } catch { return {tasks:[], recurring:[]}; }
+    } catch { return {tasks:[], recurring:[], events:[], proposals:[]}; }
   }
+  let cloudClient = null;
+  let currentUser = null;
+  let cloudReady = false;
+  let cloudWriteQueue = Promise.resolve();
+  let realtimeChannel = null;
+  let realtimeRefreshTimer = null;
   function saveState(){
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
     catch(error){ console.error(error); alert("Nova Planner couldn't save to this browser. Check available storage."); }
+    if (cloudReady && currentUser) {
+      cloudWriteQueue = cloudWriteQueue.then(() => syncStateToCloud()).catch(err => {
+        console.error("Cloud sync failed", err);
+        setCloudStatus("Sync error", "error");
+      });
+    }
   }
+  function setCloudStatus(label, kind=""){
+    const el=$("cloudStatus");
+    if(el){el.textContent=label;el.className="cloud-status "+kind;}
+    const dot=document.querySelector(".status-dot");
+    if(dot) dot.style.background=kind==="connected"?"#53d6a0":kind==="error"?"#ff7888":"#f4bd62";
+    const side=document.querySelector(".sidebar-bottom p");
+    if(side) side.textContent=kind==="connected"?"Your planner is synced to your Nova account.":"Sign in to sync your planner across devices.";
+  }
+  function dbTask(t){return {id:t.id,user_id:currentUser.id,title:t.title,notes:t.notes||"",due_date:t.due||null,estimated_hours:t.hours||null,priority:t.priority||"medium",category:t.category||"Other",is_done:!!t.done};}
+  function dbRecurring(r){return {id:r.id,user_id:currentUser.id,name:r.name,day_of_week:Number(r.day),start_time:r.start,end_time:r.end};}
+  async function syncStateToCloud(){
+    if(!cloudClient||!currentUser||!cloudReady)return;
+    const taskRows=state.tasks.map(dbTask), recurringRows=state.recurring.map(dbRecurring);
+    if(taskRows.length){
+      const r=await cloudClient.from("planner_tasks").upsert(taskRows,{onConflict:"id"});
+      if(r.error)throw r.error;
+    }
+    if(recurringRows.length){
+      const r=await cloudClient.from("planner_recurring").upsert(recurringRows,{onConflict:"id"});
+      if(r.error)throw r.error;
+    }
+    setCloudStatus("Synced","connected");
+  }
+  function queueCloudDelete(table,id){
+    if(!cloudClient||!currentUser||!cloudReady)return;
+    cloudWriteQueue=cloudWriteQueue.then(async()=>{
+      const {error}=await cloudClient.from(table).delete().eq("id",id).eq("user_id",currentUser.id);
+      if(error)throw error;
+      setCloudStatus("Synced","connected");
+    }).catch(err=>{
+      console.error("Cloud delete failed",err);
+      setCloudStatus("Sync error","error");
+    });
+  }
+  async function refreshCloudState(){
+    if(!cloudClient||!currentUser||!cloudReady)return;
+    const [tasksRes,recurringRes,eventsRes,proposalsRes]=await Promise.all([
+      cloudClient.from("planner_tasks").select("*").eq("user_id",currentUser.id).order("due_date",{ascending:true}),
+      cloudClient.from("planner_recurring").select("*").eq("user_id",currentUser.id).order("day_of_week"),
+      cloudClient.from("planner_events").select("*").eq("user_id",currentUser.id).order("starts_at"),
+      cloudClient.from("planner_proposals").select("*").eq("user_id",currentUser.id).eq("status","pending")
+    ]);
+    for(const r of [tasksRes,recurringRes,eventsRes,proposalsRes])if(r.error)throw r.error;
+    state.tasks=(tasksRes.data||[]).map(t=>({id:t.id,title:t.title,notes:t.notes||"",due:t.due_date||"",hours:t.estimated_hours,priority:t.priority,category:t.category,done:t.is_done,createdAt:t.created_at}));
+    state.recurring=(recurringRes.data||[]).map(r=>({id:r.id,name:r.name,day:String(r.day_of_week),start:String(r.start_time).slice(0,5),end:String(r.end_time).slice(0,5)}));
+    state.events=eventsRes.data||[];
+    state.proposals=proposalsRes.data||[];
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
+    renderAll();
+    renderProposalCards();
+    setCloudStatus("Live sync","connected");
+  }
+  function stopRealtimeSync(){
+    if(realtimeRefreshTimer){clearTimeout(realtimeRefreshTimer);realtimeRefreshTimer=null;}
+    if(realtimeChannel&&cloudClient){cloudClient.removeChannel(realtimeChannel).catch(()=>{});}
+    realtimeChannel=null;
+  }
+  function startRealtimeSync(){
+    stopRealtimeSync();
+    if(!cloudClient||!currentUser)return;
+    const userId=currentUser.id;
+    const refreshSoon=()=>{
+      if(realtimeRefreshTimer)clearTimeout(realtimeRefreshTimer);
+      realtimeRefreshTimer=setTimeout(()=>{
+        realtimeRefreshTimer=null;
+        if(currentUser?.id!==userId||!cloudReady)return;
+        refreshCloudState().catch(error=>{console.error("Realtime refresh failed",error);setCloudStatus("Sync error","error");});
+      },250);
+    };
+    realtimeChannel=cloudClient.channel("nova-planner-"+userId)
+      .on("postgres_changes",{event:"*",schema:"public",table:"planner_tasks",filter:"user_id=eq."+userId},refreshSoon)
+      .on("postgres_changes",{event:"*",schema:"public",table:"planner_recurring",filter:"user_id=eq."+userId},refreshSoon)
+      .on("postgres_changes",{event:"*",schema:"public",table:"planner_events",filter:"user_id=eq."+userId},refreshSoon)
+      .on("postgres_changes",{event:"*",schema:"public",table:"planner_proposals",filter:"user_id=eq."+userId},refreshSoon)
+      .subscribe(status=>{
+        if(status==="SUBSCRIBED")setCloudStatus("Live sync","connected");
+        else if(status==="CHANNEL_ERROR"||status==="TIMED_OUT")setCloudStatus("Sync reconnecting","error");
+      });
+  }
+  async function loadCloudState(){
+    if(!cloudClient||!currentUser)return;
+    setCloudStatus("Syncing…");
+    const localSnapshot=loadState();
+    const migrationKey="novaPlanner_cloud_migrated_"+currentUser.id;
+    const [tasksRes,recurringRes,eventsRes,proposalsRes]=await Promise.all([
+      cloudClient.from("planner_tasks").select("*").eq("user_id",currentUser.id).order("due_date",{ascending:true}),
+      cloudClient.from("planner_recurring").select("*").eq("user_id",currentUser.id).order("day_of_week"),
+      cloudClient.from("planner_events").select("*").eq("user_id",currentUser.id).order("starts_at"),
+      cloudClient.from("planner_proposals").select("*").eq("user_id",currentUser.id).eq("status","pending")
+    ]);
+    for(const r of [tasksRes,recurringRes,eventsRes,proposalsRes])if(r.error)throw r.error;
+
+    let cloudTasks=tasksRes.data||[];
+    let cloudRecurring=recurringRes.data||[];
+    const migrationAlreadyDone=localStorage.getItem(migrationKey)==="1";
+
+    // Import browser-local data once, but only when every cloud collection is empty.
+    // Existing cloud data wins so another device's data is never overwritten.
+    const cloudIsEmpty=cloudTasks.length===0&&cloudRecurring.length===0&&
+      (eventsRes.data||[]).length===0&&(proposalsRes.data||[]).length===0;
+    if(!migrationAlreadyDone && cloudIsEmpty){
+      const taskRows=localSnapshot.tasks.map(dbTask);
+      const recurringRows=localSnapshot.recurring.map(dbRecurring);
+      const validTaskIds=new Set(taskRows.map(t=>t.id));
+      const eventRows=(localSnapshot.events||[]).filter(e=>e.title&&e.starts_at&&e.ends_at).map(e=>({
+        user_id:currentUser.id,title:e.title,event_type:e.event_type==="fixed_event"?"fixed_event":"planned_session",
+        starts_at:e.starts_at,ends_at:e.ends_at,task_id:validTaskIds.has(e.task_id)?e.task_id:null,notes:e.notes||""
+      }));
+      const proposalRows=(localSnapshot.proposals||[]).filter(p=>p.proposal).map(p=>({
+        user_id:currentUser.id,title:p.title||"Suggested schedule",proposal:p.proposal,status:"pending"
+      }));
+      if(taskRows.length){const {error}=await cloudClient.from("planner_tasks").upsert(taskRows,{onConflict:"id"});if(error)throw error;}
+      if(recurringRows.length){const {error}=await cloudClient.from("planner_recurring").upsert(recurringRows,{onConflict:"id"});if(error)throw error;}
+      if(eventRows.length){const {error}=await cloudClient.from("planner_events").insert(eventRows);if(error)throw error;}
+      if(proposalRows.length){const {error}=await cloudClient.from("planner_proposals").insert(proposalRows);if(error)throw error;}
+      localStorage.setItem(migrationKey,"1");
+      const [t2,r2,e2,p2]=await Promise.all([
+        cloudClient.from("planner_tasks").select("*").eq("user_id",currentUser.id).order("due_date",{ascending:true}),
+        cloudClient.from("planner_recurring").select("*").eq("user_id",currentUser.id).order("day_of_week"),
+        cloudClient.from("planner_events").select("*").eq("user_id",currentUser.id).order("starts_at"),
+        cloudClient.from("planner_proposals").select("*").eq("user_id",currentUser.id).eq("status","pending")
+      ]);
+      for(const r of [t2,r2,e2,p2])if(r.error)throw r.error;
+      cloudTasks=t2.data||[];cloudRecurring=r2.data||[];
+      eventsRes.data=e2.data||[];proposalsRes.data=p2.data||[];
+    } else if(!migrationAlreadyDone){
+      // Existing cloud data wins; don't merge stale browser data into it.
+      localStorage.setItem(migrationKey,"1");
+    }
+
+    state.tasks=cloudTasks.map(t=>({id:t.id,title:t.title,notes:t.notes||"",due:t.due_date||"",hours:t.estimated_hours,priority:t.priority,category:t.category,done:t.is_done,createdAt:t.created_at}));
+    state.recurring=cloudRecurring.map(r=>({id:r.id,name:r.name,day:String(r.day_of_week),start:String(r.start_time).slice(0,5),end:String(r.end_time).slice(0,5)}));
+    state.events=eventsRes.data||[];
+    state.proposals=proposalsRes.data||[];
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
+    cloudReady=true;setCloudStatus("Synced","connected");renderAll();renderProposalCards();startRealtimeSync();
+  }
+  async function initializeCloud(){
+    const cfg=window.NOVA_SUPABASE_CONFIG;
+    if(!window.supabase||!cfg||!cfg.url||cfg.url.includes("YOUR_")||!cfg.anonKey||cfg.anonKey.includes("YOUR_")){
+      setCloudStatus("Local only");return;
+    }
+    cloudClient=window.supabase.createClient(cfg.url,cfg.anonKey);
+    const {data:{session}}=await cloudClient.auth.getSession();
+    if(session){currentUser=session.user;await loadCloudState();updateAuthButton();}
+    else{setCloudStatus("Not signed in");updateAuthButton();}
+    cloudClient.auth.onAuthStateChange(async(_event,session)=>{
+      const nextUser=session?.user||null;
+      if(nextUser?.id && nextUser.id===currentUser?.id && cloudReady){updateAuthButton();return;}
+      stopRealtimeSync();currentUser=nextUser;cloudReady=false;updateAuthButton();
+      if(currentUser){try{await loadCloudState();}catch(e){console.error(e);setCloudStatus("Database error","error");}}
+      else{setCloudStatus("Not signed in");}
+    });
+  }
+  function updateAuthButton(){
+    const b=$("authButton");if(!b)return;
+    b.textContent=currentUser?"Sign out":"Sign in to sync";
+    b.title=currentUser?`Signed in as ${currentUser.email||"Nova user"}`:"Sign in with your email to sync across devices";
+  }
+  async function handleAuth(){
+    if(!cloudClient){alert("Add your Supabase URL and anon key to planner/config.js first.");return;}
+    if(currentUser){stopRealtimeSync();await cloudClient.auth.signOut();currentUser=null;cloudReady=false;setCloudStatus("Not signed in");updateAuthButton();return;}
+    const email=prompt("Enter your email address. Nova will send you a secure sign-in link:");
+    if(!email||!email.includes("@"))return;
+    const {error}=await cloudClient.auth.signInWithOtp({email,options:{emailRedirectTo:window.location.href.split("#")[0]}});
+    if(error){alert("Sign-in email could not be sent: "+error.message);return;}
+    alert("Check your email and open the Nova sign-in link on this device.");
+  }
+  $("authButton").addEventListener("click",handleAuth);
+
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
   const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const fmtDate = (date, options={month:"short",day:"numeric"}) => date.toLocaleDateString(undefined, options);
@@ -65,15 +248,164 @@
     addTask({title,notes:$("taskNotes").value,due:$("taskDue").value,hours:$("taskHours").value,priority:$("taskPriority").value,category:$("taskCategory").value});
     closeTaskDialog();
   });
+  function addChatBubble(text,who="assistant",isError=false){
+    const box=$("chatMessages");const node=document.createElement("div");
+    node.className="chat-bubble "+who+(isError?" error":"");node.textContent=text;
+    box.appendChild(node);box.scrollTop=box.scrollHeight;
+  }
+  function parseDueDate(message){
+    const text=message.toLowerCase();
+    const now=new Date();now.setHours(0,0,0,0);
+    if(/\btoday\b/.test(text))return dateKey(now);
+    if(/\btomorrow\b/.test(text)){const d=new Date(now);d.setDate(d.getDate()+1);return dateKey(d);}
+    const iso=text.match(/\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/);
+    if(iso){const d=new Date(Number(iso[1]),Number(iso[2])-1,Number(iso[3]));if(!isNaN(d))return dateKey(d);}
+    const months={jan:0,january:0,feb:1,february:1,mar:2,march:2,apr:3,april:3,may:4,jun:5,june:5,jul:6,july:6,aug:7,august:7,sep:8,sept:8,september:8,oct:9,october:9,nov:10,november:10,dec:11,december:11};
+    const named=text.match(/\b(january|february|march|april|may|june|july|august|september|sept|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d{2}))?\b/);
+    if(named){let year=named[3]?Number(named[3]):now.getFullYear();let d=new Date(year,months[named[1]],Number(named[2]));if(!named[3]&&d<now)d.setFullYear(year+1);if(!isNaN(d))return dateKey(d);}
+    const weekdays={sunday:0,monday:1,tuesday:2,wednesday:3,thursday:4,friday:5,saturday:6};
+    const wd=text.match(/\b(?:next\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/);
+    if(wd){const d=new Date(now);let diff=(weekdays[wd[1]]-d.getDay()+7)%7;if(diff===0||/\bnext\b/.test(wd[0]))diff+=7;d.setDate(d.getDate()+diff);return dateKey(d);}
+    return "";
+  }
+  function extractTask(message){
+    const text=message.trim();
+    const intent=/\b(assignment|homework|essay|project|test|exam|quiz|lab|report|presentation|worksheet|task|deadline|study for|finish|complete|work on)\b/i.test(text);
+    if(!intent)return null;
+    const hoursMatch=text.match(/\b(?:about|around|approximately|approx\.?|estimated?\s*)?([0-9]+(?:\.[0-9]+)?)\s*(?:hours?|hrs?|h)\b/i);
+    const hours=hoursMatch?Math.max(0.25,Math.min(100,Number(hoursMatch[1]))):null;
+    const priority=/\b(high|urgent|important)\s*(?:priority)?\b/i.test(text)?"high":/\b(low)\s*priority\b/i.test(text)?"low":"medium";
+    let title=text
+      .replace(/\b(i have|i've got|i need to|i need|please add|add|create|remind me about|remind me to|can you add)\b/ig,"")
+      .replace(/\b(?:due|by)\s+(?:today|tomorrow|next\s+\w+|\w+\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+20\d{2})?|20\d{2}-\d{1,2}-\d{1,2}).*$/i,"")
+      .replace(/\b(?:high|medium|low|urgent|important)\s*(?:priority)?\b/ig,"")
+      .replace(/\b(?:about|around|approximately|approx\.?|estimated?)?\s*[0-9]+(?:\.[0-9]+)?\s*(?:hours?|hrs?|h)\b/ig,"")
+      .replace(/\b(help me plan it|help me plan|plan it|schedule it|please)\b/ig,"")
+      .replace(/[,.!?;:]+/g," ").replace(/\s+/g," ").trim();
+    title=title.replace(/^(a|an|the|my)\s+/i,"").replace(/^(for|to)\s+/i,"").trim();
+    if(!title)title="New assignment";
+    if(title.length>100)title=title.slice(0,100).trim();
+    const category=/\b(essay|assignment|homework|test|exam|quiz|lab|worksheet|report|presentation)\b/i.test(title)?"School":/\b(project|build|robot|website|code|program)\b/i.test(title)?"Project":"Other";
+    return {title,notes:text,due:parseDueDate(text),hours,priority,category};
+  }
+  function overlaps(aStart,aEnd,bStart,bEnd){return aStart<bEnd&&aEnd>bStart;}
+  function buildLocalProposal(){
+    const open=state.tasks.filter(t=>!t.done);
+    if(!open.length)return null;
+    const now=new Date();const todayStart=new Date(now);todayStart.setHours(0,0,0,0);
+    const tasks=[...open].sort((a,b)=>{
+      const dueA=a.due||"9999-12-31",dueB=b.due||"9999-12-31";
+      if(dueA!==dueB)return dueA.localeCompare(dueB);
+      const rank={high:0,medium:1,low:2};return (rank[a.priority]??1)-(rank[b.priority]??1);
+    });
+    const sessions=[];const dailyLoad={};
+    const recurringBlocks=(date)=>state.recurring.filter(r=>Number(r.day)===date.getDay()).map(r=>({start:r.start,end:r.end}));
+    const eventBlocks=(date)=>state.events.filter(e=>e.starts_at&&sameDay(new Date(e.starts_at),date)).map(e=>({start:new Date(e.starts_at).toTimeString().slice(0,5),end:new Date(e.ends_at).toTimeString().slice(0,5)}));
+    for(const task of tasks){
+      let remaining=Number(task.hours)||1;
+      const due=task.due?parseLocalDate(task.due):new Date(todayStart.getTime()+7*86400000);
+      if(!due||due<todayStart)continue;
+      for(let offset=0;offset<21&&remaining>0.01;offset++){
+        const day=new Date(todayStart);day.setDate(day.getDate()+offset);
+        if(day>due)break;
+        const key=dateKey(day);if((dailyLoad[key]||0)>=3)continue;
+        const weekend=day.getDay()===0||day.getDay()===6;
+        const startHour=weekend?9:16,endHour=weekend?18:21;
+        const blocks=[...recurringBlocks(day),...eventBlocks(day)];
+        for(let minute=startHour*60;minute<endHour*60&&remaining>0.01;minute+=30){
+          const actualNow=offset===0?now.getHours()*60+now.getMinutes():0;
+          if(offset===0&&minute<actualNow+15)continue;
+          const load=dailyLoad[key]||0;if(load>=3)break;
+          const chunk=Math.min(remaining,load===0?1.5:1.0,3-load);
+          const duration=Math.max(30,Math.ceil(chunk*60/30)*30);
+          if(minute+duration>endHour*60)continue;
+          const toTime=m=>`${String(Math.floor(m/60)).padStart(2,"0")}:${String(m%60).padStart(2,"0")}`;
+          const start=toTime(minute),end=toTime(minute+duration);
+          if(blocks.some(b=>overlaps(minute,minute+duration,Number(b.start.slice(0,2))*60+Number(b.start.slice(3,5)),Number(b.end.slice(0,2))*60+Number(b.end.slice(3,5)))))continue;
+          if(sessions.some(s=>s.date===key&&overlaps(minute,minute+duration,Number(s.start_time.slice(0,2))*60+Number(s.start_time.slice(3,5)),Number(s.end_time.slice(0,2))*60+Number(s.end_time.slice(3,5)))))continue;
+          sessions.push({date:key,start_time:start,end_time:end,task_title:task.title,task_id:task.id,reason:`Suggested ${Math.round(duration/60*10)/10} hour work block before the deadline`});
+          const used=duration/60;remaining=Math.max(0,remaining-used);dailyLoad[key]=(dailyLoad[key]||0)+used;minute+=duration-30;
+        }
+      }
+    }
+    if(!sessions.length)return null;
+    return {id:uid(),title:"Suggested study schedule",status:"pending",proposal:{summary:`I arranged ${sessions.length} work session${sessions.length===1?"":"s"} around your recurring commitments and existing calendar events. Review the dates and times before approving.`,sessions}};
+  }
+  async function saveProposal(proposal){
+    if(cloudClient&&currentUser){
+      const row={user_id:currentUser.id,title:proposal.title,proposal:proposal.proposal,status:"pending"};
+      const {data,error}=await cloudClient.from("planner_proposals").insert(row).select("*").single();
+      if(error)throw error;
+      state.proposals.unshift(data);
+    }else state.proposals.unshift(proposal);
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(state));renderProposalCards();
+  }
+  async function askNova(message){
+    const send=$("sendAiMessage");send.disabled=true;send.textContent="Working…";
+    const thinking=document.createElement("div");thinking.className="ai-thinking";thinking.textContent="Nova is organizing your tasks and checking your available time…";$("chatMessages").appendChild(thinking);
+    try{
+      const task=extractTask(message);
+      if(task){addTask(task);addChatBubble(`Added “${task.title}”${task.due?` with a deadline of ${task.due}`:""}${task.hours?` and an estimate of ${task.hours} hours`:""}.`);}
+      const wantsPlan=/\b(plan|schedule|organize|make time|when should|help me manage|my week|this week)\b/i.test(message)||!!(task&&task.due&&task.hours);
+      if(!task&&!wantsPlan){addChatBubble("I can help organize assignments and suggest study sessions. Try something like: “I have a biology assignment due December 10, high priority, about 4 hours” or “Plan my week.”");thinking.remove();return;}
+      if(wantsPlan){
+        const proposal=buildLocalProposal();
+        if(proposal){await saveProposal(proposal);addChatBubble(proposal.proposal.summary+" Your calendar will not change unless you approve the proposal.");}
+        else addChatBubble("I couldn't find any suitable sessions yet. Add tasks with deadlines and estimated hours, and check that your recurring commitments are entered.");
+      }else if(task){addChatBubble("Your task is saved. Add an estimated number of hours and a deadline if you'd like Nova to suggest a schedule.");}
+    }catch(error){console.error(error);addChatBubble("Nova couldn't save that proposal: "+(error.message||"Please try again."),"assistant",true);}
+    finally{thinking.remove();send.disabled=false;send.textContent="Send ↗";}
+  }
   $("quickTaskForm").addEventListener("submit",e=>{
-    e.preventDefault(); const raw=$("quickTaskInput").value.trim(); if(!raw)return;
-    // This is intentionally a simple capture-only prototype, not AI parsing.
-    addTask({title:raw,notes:"Captured from Nova Planner quick entry.",due:"",hours:null,priority:"medium",category:"Other"});
-    $("quickTaskInput").value="";
+    e.preventDefault();const raw=$("quickTaskInput").value.trim();if(!raw)return;
+    addChatBubble(raw,"user");$("quickTaskInput").value="";askNova(raw);
   });
+  async function approveProposal(id){
+    const proposal=state.proposals.find(p=>p.id===id);if(!proposal)return;
+    const sessions=proposal.proposal?.sessions||[];if(!sessions.length)return;
+    const rows=sessions.map(s=>{
+      const start=new Date(`${s.date}T${s.start_time}:00`),end=new Date(`${s.date}T${s.end_time}:00`);
+      return {user_id:currentUser?.id||null,title:s.task_title||proposal.title,event_type:"planned_session",starts_at:start.toISOString(),ends_at:end.toISOString(),task_id:s.task_id||null,notes:s.reason||""};
+    });
+    if(cloudClient&&currentUser){
+      const {error:insertError}=await cloudClient.from("planner_events").insert(rows);
+      if(insertError){alert("Could not approve this plan: "+insertError.message);return;}
+      const {error:updateError}=await cloudClient.from("planner_proposals").update({status:"approved"}).eq("id",id).eq("user_id",currentUser.id);
+      if(updateError){alert("Sessions were saved, but proposal status could not be updated. Please refresh.");return;}
+      const {data}=await cloudClient.from("planner_events").select("*").eq("user_id",currentUser.id).order("starts_at");state.events=data||[];
+    }else{
+      state.events.push(...rows.map((r,i)=>({...r,id:uid()})));
+    }
+    state.proposals=state.proposals.filter(p=>p.id!==id);localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
+    renderProposalCards();renderCalendar();renderMiniCalendar();addChatBubble("Plan approved! The proposed sessions are now on your calendar.");
+  }
+  async function rejectProposal(id){
+    if(cloudClient&&currentUser){
+      const {error}=await cloudClient.from("planner_proposals").update({status:"rejected"}).eq("id",id).eq("user_id",currentUser.id);
+      if(error){alert("Could not dismiss proposal: "+error.message);return;}
+    }
+    state.proposals=state.proposals.filter(p=>p.id!==id);localStorage.setItem(STORAGE_KEY,JSON.stringify(state));renderProposalCards();
+  }
+  function renderProposalCards(){
+    const area=$("proposalArea");if(!area)return;
+    area.innerHTML="";
+    (state.proposals||[]).forEach(p=>{
+      const card=document.createElement("div");card.className="proposal-card";
+      const title=document.createElement("h3");title.textContent=p.title||"Proposed plan";card.appendChild(title);
+      const summary=document.createElement("p");summary.textContent=p.proposal?.summary||"Review the suggested sessions before adding them to your calendar.";card.appendChild(summary);
+      (p.proposal?.sessions||[]).forEach(s=>{
+        const row=document.createElement("div");row.className="proposal-session";
+        row.textContent=`${s.date} · ${s.start_time}–${s.end_time} · ${s.task_title}`;card.appendChild(row);
+      });
+      const actions=document.createElement("div");actions.className="proposal-actions";
+      const approve=document.createElement("button");approve.className="primary-button";approve.textContent="Approve schedule";approve.addEventListener("click",()=>approveProposal(p.id));
+      const reject=document.createElement("button");reject.className="secondary-button";reject.textContent="Dismiss";reject.addEventListener("click",()=>rejectProposal(p.id));
+      actions.append(approve,reject);card.appendChild(actions);area.appendChild(card);
+    });
+  }
 
   function toggleTask(id){const task=state.tasks.find(t=>t.id===id);if(task){task.done=!task.done;saveState();renderAll();}}
-  function deleteTask(id){state.tasks=state.tasks.filter(t=>t.id!==id);saveState();renderAll();}
+  function deleteTask(id){state.tasks=state.tasks.filter(t=>t.id!==id);queueCloudDelete("planner_tasks",id);saveState();renderAll();}
   function taskMarkup(task){
     const due=task.due?`Due ${fmtDate(parseLocalDate(task.due),{month:"short",day:"numeric",year:"numeric"})}`:"No deadline";
     return `<article class="task-row ${task.done?"completed":""}">
@@ -95,7 +427,9 @@
   document.querySelectorAll("[data-filter]").forEach(btn=>btn.addEventListener("click",()=>{taskFilter=btn.dataset.filter;document.querySelectorAll("[data-filter]").forEach(b=>b.classList.toggle("active",b===btn));renderTasks();}));
 
   function getTaskDateItems(date){
-    return state.tasks.filter(t=>t.due&&sameDay(parseLocalDate(t.due),date));
+    const tasks=state.tasks.filter(t=>t.due&&sameDay(parseLocalDate(t.due),date));
+    const events=(state.events||[]).filter(e=>e.starts_at&&sameDay(new Date(e.starts_at),date)).map(e=>({id:e.id,title:e.title,priority:"low",eventType:e.event_type}));
+    return [...tasks,...events];
   }
   function renderMiniCalendar(){
     const first=new Date(today.getFullYear(),today.getMonth(),1), start=startOfWeek(first);
@@ -145,7 +479,7 @@
     const list=$("recurringList");
     const sorted=[...state.recurring].sort((a,b)=>Number(a.day)-Number(b.day)||a.start.localeCompare(b.start));
     list.innerHTML=sorted.length?sorted.map(item=>`<div class="recurring-item"><div><strong>${escapeHTML(item.name)}</strong><small>${dayNames[Number(item.day)]} · ${escapeHTML(item.start)}–${escapeHTML(item.end)}</small></div><button class="delete-button" data-remove-recurring="${item.id}" aria-label="Remove commitment">×</button></div>`).join(""):'<p class="subheading">No recurring commitments added yet.</p>';
-    list.querySelectorAll("[data-remove-recurring]").forEach(btn=>btn.addEventListener("click",()=>{state.recurring=state.recurring.filter(x=>x.id!==btn.dataset.removeRecurring);saveState();renderRecurring();}));
+    list.querySelectorAll("[data-remove-recurring]").forEach(btn=>btn.addEventListener("click",()=>{const id=btn.dataset.removeRecurring;state.recurring=state.recurring.filter(x=>x.id!==id);queueCloudDelete("planner_recurring",id);saveState();renderRecurring();}));
   }
   $("recurringForm").addEventListener("submit",e=>{
     e.preventDefault();const name=$("recurringName").value.trim(),start=$("recurringStart").value,end=$("recurringEnd").value;
@@ -166,4 +500,5 @@
   function renderAll(){renderOverview();renderMiniCalendar();renderTasks();renderRecurring();renderCalendar();}
   $("todayLabel").textContent=today.toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"});
   renderAll();
+  initializeCloud().catch(error=>{console.error("Supabase initialization failed",error);setCloudStatus("Connection error","error");addChatBubble("Supabase could not connect. Check the project URL, public key, and database setup.","assistant",true);});
 })();
